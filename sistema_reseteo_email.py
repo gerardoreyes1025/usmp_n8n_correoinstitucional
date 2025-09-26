@@ -177,6 +177,24 @@ class SistemaReseteo:
             return []
 
     #
+    def buscar_alumnos_en_mysql(self, cursor, dni):
+        """Busca CODIGOSAP en tabla alumno para un DNI dado"""
+        try:
+            query = """
+                SELECT CODIGOSAP
+                FROM estudiante
+                WHERE CODIGOSAP LIKE %s
+            """
+            dni_param = f"%{dni}%"
+            cursor.execute(query, (dni_param,))
+            resultados = cursor.fetchall()
+            codigosap_list = [row[0] for row in resultados if row[0]]
+            print(f"🔍 CODIGOSAP encontrados para DNI {dni} en alumno: {codigosap_list}")
+            return codigosap_list
+        except Exception as e:
+            print(f"❌ Error buscando CODIGOSAP en alumno: {e}")
+            return []
+
     def buscar_emails_en_mysql(self, cursor, codigosap_list, tipo_usuario, dni):
         """Busca emails en tabla email para una lista de CODIGOSAP o con LIKE para alumno"""
         try:
@@ -246,7 +264,8 @@ class SistemaReseteo:
         try:
             dni = str(solicitud.get('DNI', '')).strip()
             correo_institucional_form = str(solicitud.get('Correo institucional a resetear', '')).strip()
-            correo_personal_form = str(solicitud.get('Correo personal brindado al momento de matricularse', '')).strip()
+            # correo_personal_form = str(solicitud.get('Correo personal brindado al momento de matricularse', '')).strip()
+            correo_personal_form = str(solicitud.get('Correo origen', '')).strip()
             telefono_form = str(solicitud.get('Teléfono brindado al momento de matricularse', '')).strip()
             tipousuario_form = str(solicitud.get('Tipo usuario', '')).strip().lower()
             
@@ -265,9 +284,18 @@ class SistemaReseteo:
                 }
             
             codigosap_list = []
+
             if tipousuario_form == 'alumno':
                 # Para alumno no obtenemos codigosap, usamos dni para LIKE
-                codigosap_list = []
+                # codigosap_list = []
+                codigosap_list = self.buscar_alumnos_en_mysql(cursor, dni)
+                if not codigosap_list:
+                    return {
+                        'valido': False,
+                        'motivo': f'No se encontró CODIGOSAP para DNI {dni} en alumno',
+                        'datos_bd': None
+                    }
+
             elif tipousuario_form in ['administrativo', 'docente']:
                 codigosap_list = self.obtener_codigosap_por_dni(cursor, dni)
                 if not codigosap_list:
@@ -307,14 +335,14 @@ class SistemaReseteo:
             if correo_institucional_form.lower() not in correos_institucionales:
                 return {
                     'valido': False,
-                    'motivo': f'Correo institucional no coincide. Encontrados: {correos_institucionales}',
+                    'motivo': f'Correo institucional no coincide.',
                     'datos_bd': resultados_emails
                 }
             
             if correo_personal_form.lower() not in correos_personales:
                 return {
                     'valido': False,
-                    'motivo': f'Correo personal no coincide. Encontrados: {correos_personales}',
+                    'motivo': f'Correo personal no coincide.',
                     'datos_bd': resultados_emails
                 }
             
@@ -322,7 +350,7 @@ class SistemaReseteo:
             if telefono_form not in telefonos_bd:
                 return {
                     'valido': False,
-                    'motivo': f'Teléfono no coincide. Encontrados: {telefonos_bd}',
+                    'motivo': f'Teléfono no coincide.',
                     'datos_bd': resultados_emails
                 }
             
@@ -429,7 +457,7 @@ class SistemaReseteo:
                     rechazados_data.append({
                         'DNI': str(solicitud.get('DNI', '')),
                         'Correo Institucional': str(solicitud.get('Correo institucional a resetear', '')),
-                        'Correo Personal': str(solicitud.get('Correo personal brindado al momento de matricularse', '')),
+                        'Correo Personal': str(solicitud.get('Correo origen', '')),
                         'Teléfono': str(solicitud.get('Teléfono brindado al momento de matricularse', '')),
                         'Estado': 'RECHAZADO',
                         'Motivo': validacion['motivo'],
@@ -531,7 +559,7 @@ class SistemaReseteo:
             filas_a_añadir = []
             
             def formatear_fecha(dt):
-                return dt.strftime('%Y-%m-%d %H:%M:%S') if dt else ''
+                return dt.strftime('%d/%m/%Y %H:%M:%S') if dt else ''
             
             # Procesar en orden de llegada (fecha_procesamiento)
             solicitudes_ordenadas = resultados['aprobados'] + resultados['rechazados']
@@ -567,19 +595,21 @@ class SistemaReseteo:
                 fecha_procesamiento_str = formatear_fecha(item['fecha_procesamiento'])
                 
                 estado = 'APROBADO' if item in resultados['aprobados'] else 'RECHAZADO'
-                tipo_o_motivo = validacion.get('tipo_usuario', '') if estado == 'APROBADO' else validacion.get('motivo', '')
+                # tipo_o_motivo = validacion.get('tipo_usuario', '') if estado == 'APROBADO' else validacion.get('motivo', '')
+                tipo_o_motivo = validacion.get('motivo', '')
                 origen = 'Correo'
-                
+                validacionlima = 'CERRADO' if estado == 'RECHAZADO' else 'PENDIENTE'
                 fila = [
                     str(nuevo_id),
                     str(solicitud.get('DNI', '')),
                     validacion.get('correo_institucional', '') if estado == 'APROBADO' else str(solicitud.get('Correo institucional a resetear', '')),
-                    validacion.get('correo_personal', '') if estado == 'APROBADO' else str(solicitud.get('Correo personal brindado al momento de matricularse', '')),
+                    validacion.get('correo_personal', '') if estado == 'APROBADO' else str(solicitud.get('Correo origen', '')),
                     fecha_solicitud_str,
                     fecha_procesamiento_str,
                     estado,
                     tipo_o_motivo,
-                    origen
+                    origen,
+                    validacionlima
                 ]
                 filas_a_añadir.append(fila)
             
